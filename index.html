@@ -5,9 +5,11 @@
 <style>
 :root{--bg:#050a0a;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 html,body{height:100%;margin:0;background:var(--bg);overflow:hidden}
-canvas{display:block;width:100%;height:100%;cursor:pointer;-webkit-tap-highlight-color:transparent;user-select:none;touch-action:manipulation}
+canvas{display:block;width:100%;height:100%;cursor:pointer;-webkit-tap-highlight-color:transparent;user-select:none;touch-action:none}
+#mu{position:fixed;left:10px;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:2;font:bold 13px monospace;color:#cfe8e0;background:rgba(5,10,10,.55);border:1px solid rgba(160,200,190,.35);border-radius:14px;padding:5px 10px;cursor:pointer}
 </style></head><body>
 <canvas id="c"></canvas>
+<button id="mu" aria-label="musik">♪</button>
 <script>
 const N=96,M=N*N,TAU=6.2832,cv=document.getElementById('c'),ctx=cv.getContext('2d');
 const lo=document.createElement('canvas');lo.width=lo.height=N;const lx=lo.getContext('2d');
@@ -54,7 +56,64 @@ const LS=[[18,60,14],[86,152,24],[205,240,80]],LA=[[95,25,8],[225,96,18],[255,19
 // ---------- state ----------
 let cur=0,tgt=0,spark=0,W3=[1,0,0],swingDeg=0,last=performance.now();const T0=last,LV=[],FL=[],px=[0,0,0];
 const img=lx.createImageData(N,N),d=img.data;
-addEventListener('pointerdown',()=>{tgt++});
+// ---------- swing physics (thumb drag) ----------
+let swingTh=0,swingW=0,drag=null;const W0=TAU/5.2;
+function stepSwing(dt,t){if(drag&&drag.moved)return;const n=3,h=dt/n;for(let i=0;i<n;i++){swingW+=(-W0*W0*Math.sin(swingTh)-.3*swingW+.025*Math.sin(W0*t))*h;swingTh+=swingW*h}swingTh=cl(swingTh,-.9,.9)}
+cv.addEventListener('pointerdown',e=>{drag={x0:e.clientX,y0:e.clientY,th0:swingTh,moved:false,lt:performance.now()};cv.setPointerCapture&&cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!drag)return;
+  if(!drag.moved&&Math.hypot(e.clientX-drag.x0,e.clientY-drag.y0)>10){drag.moved=true;drag.th0=swingTh;drag.x0=e.clientX;swingW=0}
+  if(!drag.moved)return;const now=performance.now(),dt=Math.max(.008,(now-drag.lt)/1000),th=cl(drag.th0+(e.clientX-drag.x0)/(SZ*.63),-.7,.7);
+  swingW=cl(lerp(swingW,(th-swingTh)/dt,.4),-2.5,2.5);swingTh=th;drag.lt=now});
+const endDrag=e=>{if(!drag)return;const d0=drag;drag=null;
+  if(d0.moved){if(performance.now()-d0.lt>90)swingW*=.2;if(e.type==='pointerup'&&!started)startAudio()}
+  else if(e.type==='pointerup'){if(!started)startAudio();else{tgt++;setTrack(tgt%3)}}};
+cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
+
+// ---------- music: 3 original generated tracks (one per season) ----------
+// Mau pakai lagu sendiri? Taruh mp3 di folder yang sama, mis. ['summer.mp3','autumn.mp3','winter.mp3']
+const SONGS=['','',''],NAMES=['Sunny Pluck','Amber Leaves','Snow Chimes'];
+let AC,master,verb,NZ,started=false,curTrack=-1,nextT=0,stp=0,muted=false;const TR=[],EXT=[],MI=[2,2,2];
+const mf=m=>440*Math.pow(2,(m-69)/12);
+const TK=[{bpm:108,ch:[[48,52,55,59],[43,47,50,55],[45,48,52,57],[41,45,48,52]],sc:[72,74,76,79,81,84]},
+  {bpm:72,ch:[[45,48,52,57],[41,45,48,53],[48,52,55,60],[43,47,50,55]],sc:[69,72,74,76,79,81]},
+  {bpm:56,ch:[[50,54,57,64],[47,50,54,62],[43,47,50,57],[45,49,52,59]],sc:[74,76,78,81,83,86]}];
+function startAudio(){if(started)return;started=true;AC=new(window.AudioContext||window.webkitAudioContext)();const sr=AC.sampleRate;
+  master=AC.createGain();master.gain.value=muted?0:.8;const cp=AC.createDynamicsCompressor();master.connect(cp);cp.connect(AC.destination);
+  const ir=AC.createBuffer(2,sr*2.6|0,sr);for(let c=0;c<2;c++){const a=ir.getChannelData(c);for(let i=0;i<a.length;i++)a[i]=(Math.random()*2-1)*Math.pow(1-i/a.length,2.2)}
+  verb=AC.createConvolver();verb.buffer=ir;const vg=AC.createGain();vg.gain.value=.55;verb.connect(vg);vg.connect(master);
+  NZ=AC.createBuffer(1,sr,sr);const nd=NZ.getChannelData(0);for(let i=0;i<sr;i++)nd[i]=Math.random()*2-1;
+  for(let k=0;k<3;k++){const b=AC.createGain();b.gain.value=0;b.connect(master);const sd=AC.createGain();sd.gain.value=[.25,.35,.8][k];b.connect(sd);sd.connect(verb);TR[k]=b}
+  setInterval(sched,90);setTrack(tgt%3)}
+function setTrack(k){if(!started)return;const now=AC.currentTime;curTrack=k;stp=0;nextT=now+.2;
+  for(let j=0;j<3;j++){TR[j].gain.cancelScheduledValues(now);TR[j].gain.setTargetAtTime(j===k&&!SONGS[j]?1:0,now,j===k?.5:.3)}
+  for(let j=0;j<3;j++)if(SONGS[j]){if(!EXT[j]){EXT[j]=new Audio(SONGS[j]);EXT[j].loop=true;EXT[j].volume=0}if(j===k)EXT[j].play().catch(()=>{})}}
+function audioTick(dt){for(let j=0;j<3;j++){const a=EXT[j];if(!a)continue;const tv=(j===curTrack&&!muted)?.9:0;a.volume=cl(a.volume+(tv-a.volume)*Math.min(1,dt*2.5),0,1);if(tv===0&&a.volume<.02&&!a.paused)a.pause()}}
+function note(k,t,f,o){const g=AC.createGain();g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(o.vol,t+(o.a||.005));g.gain.exponentialRampToValueAtTime(.0001,t+o.d);
+  let dst=g;if(o.lp){const fl=AC.createBiquadFilter();fl.type='lowpass';fl.frequency.value=o.lp;fl.connect(g);dst=fl}g.connect(TR[k]);
+  for(const[m,v]of o.parts||[[1,1]]){const os=AC.createOscillator();os.type=o.type||'sine';os.frequency.value=f*m;if(o.det)os.detune.value=(Math.random()-.5)*o.det;
+    const pg=AC.createGain();pg.gain.value=v;os.connect(pg);pg.connect(dst);os.start(t);os.stop(t+o.d+.05)}}
+function kick(k,t){const os=AC.createOscillator(),g=AC.createGain();os.frequency.setValueAtTime(130,t);os.frequency.exponentialRampToValueAtTime(42,t+.12);
+  g.gain.setValueAtTime(.4,t);g.gain.exponentialRampToValueAtTime(.001,t+.2);os.connect(g);g.connect(TR[k]);os.start(t);os.stop(t+.22)}
+function hat(k,t,v){const sr=AC.createBufferSource();sr.buffer=NZ;const f=AC.createBiquadFilter();f.type='highpass';f.frequency.value=7000;const g=AC.createGain();
+  g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+.05);sr.connect(f);f.connect(g);g.connect(TR[k]);sr.start(t,Math.random()*.5,.08)}
+function play(k,s,t,e){const T=TK[k],ch=T.ch[(s>>3)&3],i=s&7,r=Math.random;
+  if(k===0){
+    if(i===0||i===4)note(k,t,mf(ch[0]-12),{type:'triangle',vol:.34,d:e*3.2});
+    note(k,t,mf(ch[[0,1,2,3,2,1,2,3][i]]+12),{type:'triangle',vol:.15,d:e*2.2,parts:[[1,1],[2,.25]]});
+    if(i%2===0&&r()<.55)note(k,t,mf(T.sc[r()*6|0]),{type:'triangle',vol:.09,d:e*2,parts:[[1,1],[2,.3]]});
+    if(i===0||i===4)kick(k,t);if(i&1)hat(k,t,.07)}
+  else if(k===1){
+    if(i===0){for(const n of ch)note(k,t,mf(n),{type:'sawtooth',vol:.035,a:1,d:e*8,lp:800,det:12});note(k,t,mf(ch[0]-12),{vol:.3,d:e*7})}
+    if(r()<.9)note(k,t,mf(ch[[0,1,2,3,2,1,2,1][i]]+12),{type:'triangle',vol:.12,d:e*3,parts:[[1,1],[2,.3]]});
+    if(i%2===0&&r()<.6){MI[1]=cl(MI[1]+(r()<.5?-1:1)*(r()<.3?2:1),0,5);note(k,t,mf(T.sc[MI[1]]),{vol:.13,d:e*4,parts:[[1,1],[2,.3],[3,.1]]})}}
+  else{
+    if(i===0){for(const n of ch)note(k,t,mf(n),{vol:.04,a:2.2,d:e*8+1});note(k,t,mf(ch[0]-12),{vol:.22,d:e*8})}
+    if(r()<.4){const m=T.sc[r()*6|0];note(k,t,mf(m),{vol:.1,d:e*6,parts:[[1,1],[2.76,.35],[5.4,.15],[8.93,.07]]});
+      if(r()<.25)note(k,t+e*.5,mf(m+7),{vol:.05,d:e*5,parts:[[1,1],[2.76,.3]]})}}}
+function sched(){if(curTrack<0||SONGS[curTrack])return;const e=30/TK[curTrack].bpm;if(nextT<AC.currentTime-.1)nextT=AC.currentTime+.05;
+  while(nextT<AC.currentTime+.4){play(curTrack,stp,nextT,e);nextT+=e;stp++}}
+const mu=document.getElementById('mu');
+mu.addEventListener('click',e=>{e.stopPropagation();muted=!muted;mu.textContent=muted?'♪ ✕':'♪';if(master)master.gain.value=muted?0:.8});
 function weights(){const k=Math.floor(cur)%3,f=sm(cur-Math.floor(cur)),w=[0,0,0];w[k]=1-f;w[(k+1)%3]=f;return w}
 function put(x,y,r,g,b,a){x|=0;y|=0;if(x<0||y<0||x>=N||y>=N)return;const k=(y*N+x)*4;d[k]+=(r-d[k])*a;d[k+1]+=(g-d[k+1])*a;d[k+2]+=(b-d[k+2])*a}
 
@@ -87,7 +146,7 @@ function render(t,dt){
       r=w[0]*lerp(70,190,fall)+w[1]*lerp(215,255,fall)+w[2]*175,g=w[0]*lerp(150,235,fall)+w[1]*lerp(95,170,fall)+w[2]*145,b=w[0]*lerp(25,70,fall)+w[1]*lerp(18,50,fall)+w[2]*92;
     put(x,y,r,g,b,.9);if(w[2]<.9&&hs(f.x0*53,k)<.45)put(x+1,y,r,g,b,.6*(1-w[2]))}}
   // swing
-  const th=.068*Math.sin(TAU*t/5.2+.4),A=[[.52,limbY(.52)+.004],[.7,limbY(.7)+.004]],SY=.835;swingDeg=th*57.2958;
+  const th=swingTh,A=[[.52,limbY(.52)+.004],[.7,limbY(.7)+.004]],SY=.835;swingDeg=th*57.2958;
   const E=A.map(a=>{const L=SY-a[1];return[a[0]+L*Math.sin(th),a[1]+L*Math.cos(th)]});
   A.forEach((a,j)=>{for(let k=0;k<=90;k++){const f=k/90;put((a[0]+(E[j][0]-a[0])*f)*N,(a[1]+(E[j][1]-a[1])*f)*N,225,205,150,.9)}});
   for(let k=0;k<=44;k++){const f=-.15+1.3*k/44,x=lerp(E[0][0],E[1][0],f)*N,y=lerp(E[0][1],E[1][1],f)*N;put(x,y,150,130,100,1);put(x,y+1,105,88,66,1);put(x,y-1,205,185,150,.7)}
@@ -119,10 +178,10 @@ function draw(t){
   const third=si===0?`butterflies ${W3[0]>.5?3:0}`:si===1?`leaves ${LV.length}`:`flakes ${FL.length}`;
   ctx.textAlign='left';ctx.fillStyle='#9cc7bc';
   ctx.fillText(`${['summer','autumn','winter'][si]}   sparkles ${spark}   ${third}   swing ${(swingDeg>=0?'+':'')+swingDeg.toFixed(1)}°`,OX+4,OY+SZ+fs+8);
-  ctx.fillStyle='#5f7f77';ctx.fillText('klik / ketuk layar: ganti musim',OX+4,OY+SZ+fs*2.6+8);
+  ctx.fillStyle='#5f7f77';ctx.fillText(started?`♪ ${NAMES[curTrack>=0?curTrack:si]}   ketuk: ganti musim + lagu   geser jempol: ayunkan`:'ketuk layar untuk mulai musik   geser jempol: ayunkan',OX+4,OY+SZ+fs*2.6+8);
 }
 function frame(now){const t=(now-T0)/1000,dt=Math.min(.05,(now-last)/1000);last=now;
   if(cur<tgt)cur=Math.min(tgt,cur+dt*.55);if(cur>=3&&tgt>=3){cur-=3;tgt-=3}
-  render(t,dt);draw(t);requestAnimationFrame(frame)}
+  stepSwing(dt,t);audioTick(dt);render(t,dt);draw(t);requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 </script></body></html>
