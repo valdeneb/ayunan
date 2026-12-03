@@ -7,6 +7,8 @@
 html,body{height:100%;margin:0;background:var(--bg);overflow:hidden}
 canvas{display:block;width:100%;height:100%;cursor:pointer;-webkit-tap-highlight-color:transparent;user-select:none;touch-action:none}
 #mu{position:fixed;left:10px;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:2;font:bold 13px monospace;color:#cfe8e0;background:rgba(5,10,10,.55);border:1px solid rgba(160,200,190,.35);border-radius:14px;padding:5px 10px;cursor:pointer}
+.sp{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 10px);width:min(94vw,420px);height:80px;z-index:2;border-radius:12px;overflow:hidden;visibility:hidden}
+.sp.on{visibility:visible}
 </style></head><body>
 <canvas id="c"></canvas>
 <button id="mu" aria-label="musik">♪</button>
@@ -72,6 +74,8 @@ cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',end
 // ---------- music: 3 original generated tracks (one per season) ----------
 // Mau pakai lagu sendiri? Taruh mp3 di folder yang sama, mis. ['summer.mp3','autumn.mp3','winter.mp3']
 const SONGS=['','',''],NAMES=['Sunny Pluck','Amber Leaves','Snow Chimes'];
+// Spotify: isi ID lagu (bagian setelah /track/ di link). Kosong = pakai lagu buatan sendiri.
+const SPOT=['','','5yNgdD8E6WruhULb4n2Con'],SPN=['','','Silent Night - Frank Sinatra'],SPC=[],SPR=[false,false,false];
 let AC,master,verb,NZ,started=false,curTrack=-1,nextT=0,stp=0,muted=false;const TR=[],EXT=[],MI=[2,2,2];
 const mf=m=>440*Math.pow(2,(m-69)/12);
 const TK=[{bpm:108,ch:[[48,52,55,59],[43,47,50,55],[45,48,52,57],[41,45,48,52]],sc:[72,74,76,79,81,84]},
@@ -83,10 +87,10 @@ function startAudio(){if(started)return;started=true;AC=new(window.AudioContext|
   verb=AC.createConvolver();verb.buffer=ir;const vg=AC.createGain();vg.gain.value=.55;verb.connect(vg);vg.connect(master);
   NZ=AC.createBuffer(1,sr,sr);const nd=NZ.getChannelData(0);for(let i=0;i<sr;i++)nd[i]=Math.random()*2-1;
   for(let k=0;k<3;k++){const b=AC.createGain();b.gain.value=0;b.connect(master);const sd=AC.createGain();sd.gain.value=[.25,.35,.8][k];b.connect(sd);sd.connect(verb);TR[k]=b}
-  setInterval(sched,90);setTrack(tgt%3)}
+  setInterval(sched,90);setTrack(tgt%3);loadSpotify()}
 function setTrack(k){if(!started)return;const now=AC.currentTime;curTrack=k;stp=0;nextT=now+.2;
-  for(let j=0;j<3;j++){TR[j].gain.cancelScheduledValues(now);TR[j].gain.setTargetAtTime(j===k&&!SONGS[j]?1:0,now,j===k?.5:.3)}
-  for(let j=0;j<3;j++)if(SONGS[j]){if(!EXT[j]){EXT[j]=new Audio(SONGS[j]);EXT[j].loop=true;EXT[j].volume=0}if(j===k)EXT[j].play().catch(()=>{})}}
+  for(let j=0;j<3;j++){TR[j].gain.cancelScheduledValues(now);TR[j].gain.setTargetAtTime(j===k&&!SONGS[j]&&!SPR[j]?1:0,now,j===k?.5:.3)}
+  for(let j=0;j<3;j++)if(SONGS[j]){if(!EXT[j]){EXT[j]=new Audio(SONGS[j]);EXT[j].loop=true;EXT[j].volume=0}if(j===k)EXT[j].play().catch(()=>{})};spSync()}
 function audioTick(dt){for(let j=0;j<3;j++){const a=EXT[j];if(!a)continue;const tv=(j===curTrack&&!muted)?.9:0;a.volume=cl(a.volume+(tv-a.volume)*Math.min(1,dt*2.5),0,1);if(tv===0&&a.volume<.02&&!a.paused)a.pause()}}
 function note(k,t,f,o){const g=AC.createGain();g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(o.vol,t+(o.a||.005));g.gain.exponentialRampToValueAtTime(.0001,t+o.d);
   let dst=g;if(o.lp){const fl=AC.createBiquadFilter();fl.type='lowpass';fl.frequency.value=o.lp;fl.connect(g);dst=fl}g.connect(TR[k]);
@@ -110,10 +114,16 @@ function play(k,s,t,e){const T=TK[k],ch=T.ch[(s>>3)&3],i=s&7,r=Math.random;
     if(i===0){for(const n of ch)note(k,t,mf(n),{vol:.04,a:2.2,d:e*8+1});note(k,t,mf(ch[0]-12),{vol:.22,d:e*8})}
     if(r()<.4){const m=T.sc[r()*6|0];note(k,t,mf(m),{vol:.1,d:e*6,parts:[[1,1],[2.76,.35],[5.4,.15],[8.93,.07]]});
       if(r()<.25)note(k,t+e*.5,mf(m+7),{vol:.05,d:e*5,parts:[[1,1],[2.76,.3]]})}}}
-function sched(){if(curTrack<0||SONGS[curTrack])return;const e=30/TK[curTrack].bpm;if(nextT<AC.currentTime-.1)nextT=AC.currentTime+.05;
+function sched(){if(curTrack<0||SONGS[curTrack]||SPR[curTrack])return;const e=30/TK[curTrack].bpm;if(nextT<AC.currentTime-.1)nextT=AC.currentTime+.05;
   while(nextT<AC.currentTime+.4){play(curTrack,stp,nextT,e);nextT+=e;stp++}}
 const mu=document.getElementById('mu');
-mu.addEventListener('click',e=>{e.stopPropagation();muted=!muted;mu.textContent=muted?'♪ ✕':'♪';if(master)master.gain.value=muted?0:.8});
+mu.addEventListener('click',e=>{e.stopPropagation();muted=!muted;mu.textContent=muted?'♪ ✕':'♪';if(master)master.gain.value=muted?0:.8;spSync()});
+function spSync(){for(let j=0;j<3;j++){const w=document.getElementById('sp'+j);if(!w)continue;const on=j===curTrack&&SPR[j];w.classList.toggle('on',on);
+  if(SPC[j]){if(on&&!muted)SPC[j].play();else SPC[j].pause()}}}
+function loadSpotify(){if(!SPOT.some(Boolean))return;
+  window.onSpotifyIframeApiReady=api=>{SPOT.forEach((id,k)=>{if(!id)return;const w=document.createElement('div');w.className='sp';w.id='sp'+k;const el=document.createElement('div');w.appendChild(el);document.body.appendChild(w);
+    api.createController(el,{uri:'spotify:track:'+id,width:'100%',height:80},c=>{SPC[k]=c;c.addListener('ready',()=>{SPR[k]=true;if(curTrack===k)setTrack(k)})})})};
+  const s=document.createElement('script');s.src='https://open.spotify.com/embed/iframe-api/v1';s.async=true;document.body.appendChild(s)}
 function weights(){const k=Math.floor(cur)%3,f=sm(cur-Math.floor(cur)),w=[0,0,0];w[k]=1-f;w[(k+1)%3]=f;return w}
 function put(x,y,r,g,b,a){x|=0;y|=0;if(x<0||y<0||x>=N||y>=N)return;const k=(y*N+x)*4;d[k]+=(r-d[k])*a;d[k+1]+=(g-d[k+1])*a;d[k+2]+=(b-d[k+2])*a}
 
@@ -178,7 +188,7 @@ function draw(t){
   const third=si===0?`butterflies ${W3[0]>.5?3:0}`:si===1?`leaves ${LV.length}`:`flakes ${FL.length}`;
   ctx.textAlign='left';ctx.fillStyle='#9cc7bc';
   ctx.fillText(`${['summer','autumn','winter'][si]}   sparkles ${spark}   ${third}   swing ${(swingDeg>=0?'+':'')+swingDeg.toFixed(1)}°`,OX+4,OY+SZ+fs+8);
-  ctx.fillStyle='#5f7f77';ctx.fillText(started?`♪ ${NAMES[curTrack>=0?curTrack:si]}   ketuk: ganti musim + lagu   geser jempol: ayunkan`:'ketuk layar untuk mulai musik   geser jempol: ayunkan',OX+4,OY+SZ+fs*2.6+8);
+  ctx.fillStyle='#5f7f77';ctx.fillText(started?`♪ ${(SPR[curTrack]?SPN[curTrack]:NAMES[curTrack>=0?curTrack:si])}   ketuk: ganti musim + lagu   geser jempol: ayunkan`:'ketuk layar untuk mulai musik   geser jempol: ayunkan',OX+4,OY+SZ+fs*2.6+8);
 }
 function frame(now){const t=(now-T0)/1000,dt=Math.min(.05,(now-last)/1000);last=now;
   if(cur<tgt)cur=Math.min(tgt,cur+dt*.55);if(cur>=3&&tgt>=3){cur-=3;tgt-=3}
